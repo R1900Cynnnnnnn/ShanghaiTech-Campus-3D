@@ -780,6 +780,8 @@ export class PlayerController {
   private readonly bikeRearWheelGroup = new THREE.Group();
   private bikeWheelAngle = 0;
   private bikePedalPhase = 0;
+  private bikeTerrainPitch = 0;
+  private visualGroundOffset = 0;
 
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private readonly onKeyUp: (e: KeyboardEvent) => void;
@@ -806,6 +808,7 @@ export class PlayerController {
     this.lastCameraYaw = spawnYaw;
 
     this.buildCharacterMesh();
+    this.rootGroup.rotation.order = 'YXZ';
     this.rootGroup.position.set(this.pos.x, this.pos.y, this.pos.z);
     this.rootGroup.rotation.y = this.yaw;
     this.scene.add(this.rootGroup);
@@ -925,6 +928,9 @@ export class PlayerController {
     this.isRidingBike = active;
     this.bikeGroup.visible = active;
     if (!active) {
+      this.bikeTerrainPitch = 0;
+      this.visualGroundOffset = 0;
+      this.rootGroup.rotation.x = 0;
       this.rootGroup.rotation.z = 0;
       this.pelvisGroup.position.z = 0;
     }
@@ -997,6 +1003,9 @@ export class PlayerController {
     this.jumpBufferTimer = 0;
     this.landingSquashTimer = 0;
     this.pelvisGroup.position.z = 0;
+    this.bikeTerrainPitch = 0;
+    this.visualGroundOffset = 0;
+    this.rootGroup.rotation.x = 0;
     this.rootGroup.rotation.z = 0;
     this.rootGroup.position.set(this.pos.x, this.pos.y, this.pos.z);
     this.rootGroup.rotation.y = this.yaw;
@@ -1075,8 +1084,14 @@ export class PlayerController {
       this.stepMovement(safeDt, cameraYaw);
       this.updateAnimation(safeDt);
     }
+    this.updateTerrainContactAlignment(safeDt);
 
-    this.rootGroup.position.set(this.pos.x, this.pos.y, this.pos.z);
+    this.rootGroup.position.set(
+      this.pos.x,
+      this.pos.y + this.visualGroundOffset,
+      this.pos.z
+    );
+    this.rootGroup.rotation.x = this.bikeTerrainPitch;
     this.rootGroup.rotation.y = this.yaw;
 
     this.scanInteractables();
@@ -1127,8 +1142,17 @@ export class PlayerController {
       this.setBikeActive(false);
     }
 
+    this.bikeTerrainPitch = 0;
+    this.visualGroundOffset = 0;
+    this.rootGroup.rotation.x = 0;
     this.rootGroup.rotation.z = 0;
-    this.rootGroup.position.set(this.pos.x, this.pos.y, this.pos.z);
+    this.updateTerrainContactAlignment(0);
+    this.rootGroup.position.set(
+      this.pos.x,
+      this.pos.y + this.visualGroundOffset,
+      this.pos.z
+    );
+    this.rootGroup.rotation.x = this.bikeTerrainPitch;
     this.rootGroup.rotation.y = this.yaw;
     this.scanInteractables();
     this.updateTargetRing();
@@ -2499,9 +2523,10 @@ export class PlayerController {
     const wheelRimSpokesGeo = mergePartGeometries(spokeEntries);
     this.disposables.push(wheelTireGeo, wheelRimSpokesGeo);
 
-    // Front spinning wheel (z = -0.54, y = 0.31) & rear spinning wheel (z = +0.52, y = 0.31)
-    this.bikeFrontWheelGroup.position.set(0, 0.31, -0.54);
-    this.bikeRearWheelGroup.position.set(0, 0.31, 0.52);
+    // Front spinning wheel (z = -0.54, y = 0.326) & rear spinning wheel (z = +0.52, y = 0.326)
+    // Outer tire radius = 0.29 + 0.032 = 0.322m -> tire tread sits cleanly at y = +0.004m above ground!
+    this.bikeFrontWheelGroup.position.set(0, 0.326, -0.54);
+    this.bikeRearWheelGroup.position.set(0, 0.326, 0.52);
 
     for (const wg of [this.bikeFrontWheelGroup, this.bikeRearWheelGroup]) {
       const tireMesh = new THREE.Mesh(wheelTireGeo, bikeDarkMat);
@@ -2516,21 +2541,21 @@ export class PlayerController {
 
     // ShanghaiTech Crimson diamond frame tubes + fork blades
     const crimsonFrameGeo = mergePartGeometries([
-      // Seat tube: crank (0, 0.29, 0.06) -> seat collar (0, 0.63, 0.15)
-      { geo: makeTube([0, 0.29, 0.06], [0, 0.63, 0.15], 0.021) },
-      // Step-through / diamond top tube: headtube upper (0, 0.72, -0.41) -> seat tube (0, 0.58, 0.14)
-      { geo: makeTube([0, 0.72, -0.41], [0, 0.58, 0.14], 0.020) },
-      // Down tube: headtube lower (0, 0.58, -0.44) -> crank (0, 0.29, 0.06)
-      { geo: makeTube([0, 0.58, -0.44], [0, 0.29, 0.06], 0.023) },
-      // Head tube: (0, 0.56, -0.45) -> (0, 0.76, -0.40)
-      { geo: makeTube([0, 0.56, -0.45], [0, 0.76, -0.40], 0.025) },
+      // Seat tube: crank (0, 0.306, 0.06) -> seat collar (0, 0.646, 0.15)
+      { geo: makeTube([0, 0.306, 0.06], [0, 0.646, 0.15], 0.021) },
+      // Step-through / diamond top tube: headtube upper (0, 0.736, -0.41) -> seat tube (0, 0.596, 0.14)
+      { geo: makeTube([0, 0.736, -0.41], [0, 0.596, 0.14], 0.020) },
+      // Down tube: headtube lower (0, 0.596, -0.44) -> crank (0, 0.306, 0.06)
+      { geo: makeTube([0, 0.596, -0.44], [0, 0.306, 0.06], 0.023) },
+      // Head tube: (0, 0.576, -0.45) -> (0, 0.776, -0.40)
+      { geo: makeTube([0, 0.576, -0.45], [0, 0.776, -0.40], 0.025) },
       // Left & right chainstays + seatstays + front fork blades
-      { geo: makeTube([-0.048, 0.31, 0.52], [-0.035, 0.29, 0.06], 0.014) },
-      { geo: makeTube([0.048, 0.31, 0.52], [0.035, 0.29, 0.06], 0.014) },
-      { geo: makeTube([-0.048, 0.31, 0.52], [-0.022, 0.59, 0.14], 0.013) },
-      { geo: makeTube([0.048, 0.31, 0.52], [0.022, 0.59, 0.14], 0.013) },
-      { geo: makeTube([-0.045, 0.31, -0.54], [-0.024, 0.57, -0.45], 0.015) },
-      { geo: makeTube([0.045, 0.31, -0.54], [0.024, 0.57, -0.45], 0.015) },
+      { geo: makeTube([-0.048, 0.326, 0.52], [-0.035, 0.306, 0.06], 0.014) },
+      { geo: makeTube([0.048, 0.326, 0.52], [0.035, 0.306, 0.06], 0.014) },
+      { geo: makeTube([-0.048, 0.326, 0.52], [-0.022, 0.606, 0.14], 0.013) },
+      { geo: makeTube([0.048, 0.326, 0.52], [0.022, 0.606, 0.14], 0.013) },
+      { geo: makeTube([-0.045, 0.326, -0.54], [-0.024, 0.586, -0.45], 0.015) },
+      { geo: makeTube([0.045, 0.326, -0.54], [0.024, 0.586, -0.45], 0.015) },
     ]);
     this.disposables.push(crimsonFrameGeo);
     const frameMesh = new THREE.Mesh(crimsonFrameGeo, crimsonMat);
@@ -2544,21 +2569,21 @@ export class PlayerController {
     this.disposables.push(frameOutline.material as THREE.Material);
     this.bikeGroup.add(frameMesh);
 
-    // Silver seatpost, stem, swept urban handlebars (y = 0.94, z = -0.42), crankring & front wire basket
+    // Silver seatpost, stem, swept urban handlebars (y = 0.956, z = -0.42), crankring & front wire basket
     const silverParts: PartGeoEntry[] = [
       // Seatpost
-      { geo: makeTube([0, 0.61, 0.145], [0, 0.72, 0.16], 0.015) },
+      { geo: makeTube([0, 0.626, 0.145], [0, 0.736, 0.16], 0.015) },
       // Handlebar stem
-      { geo: makeTube([0, 0.75, -0.40], [0, 0.94, -0.42], 0.016) },
+      { geo: makeTube([0, 0.766, -0.40], [0, 0.956, -0.42], 0.016) },
       // Swept urban handlebars
       {
         geo: new THREE.TubeGeometry(
           new THREE.CatmullRomCurve3([
-            new THREE.Vector3(-0.22, 0.94, -0.33),
-            new THREE.Vector3(-0.13, 0.945, -0.415),
-            new THREE.Vector3(0, 0.94, -0.42),
-            new THREE.Vector3(0.13, 0.945, -0.415),
-            new THREE.Vector3(0.22, 0.94, -0.33),
+            new THREE.Vector3(-0.22, 0.956, -0.33),
+            new THREE.Vector3(-0.13, 0.961, -0.415),
+            new THREE.Vector3(0, 0.956, -0.42),
+            new THREE.Vector3(0.13, 0.961, -0.415),
+            new THREE.Vector3(0.22, 0.956, -0.33),
           ]),
           14,
           0.013,
@@ -2569,34 +2594,34 @@ export class PlayerController {
       // Crankset chainring + crank arms
       {
         geo: new THREE.CylinderGeometry(0.072, 0.072, 0.014, 12),
-        pos: [0.036, 0.29, 0.06],
+        pos: [0.036, 0.306, 0.06],
         rot: [0, 0, Math.PI * 0.5],
       },
-      // Front wire basket (open wireframe-style bars around y = 0.76..0.88, z = -0.53)
-      { geo: new THREE.BoxGeometry(0.24, 0.014, 0.18), pos: [0, 0.73, -0.52] },
+      // Front wire basket (open wireframe-style bars around y = 0.746..0.886, z = -0.53)
+      { geo: new THREE.BoxGeometry(0.24, 0.014, 0.18), pos: [0, 0.746, -0.52] },
       {
-        geo: makeTube([-0.12, 0.87, -0.43], [0.12, 0.87, -0.43], 0.008, 6),
+        geo: makeTube([-0.12, 0.886, -0.43], [0.12, 0.886, -0.43], 0.008, 6),
       },
       {
-        geo: makeTube([-0.12, 0.87, -0.61], [0.12, 0.87, -0.61], 0.008, 6),
+        geo: makeTube([-0.12, 0.886, -0.61], [0.12, 0.886, -0.61], 0.008, 6),
       },
       {
-        geo: makeTube([-0.12, 0.87, -0.43], [-0.12, 0.87, -0.61], 0.008, 6),
+        geo: makeTube([-0.12, 0.886, -0.43], [-0.12, 0.886, -0.61], 0.008, 6),
       },
       {
-        geo: makeTube([0.12, 0.87, -0.43], [0.12, 0.87, -0.61], 0.008, 6),
+        geo: makeTube([0.12, 0.886, -0.43], [0.12, 0.886, -0.61], 0.008, 6),
       },
       {
-        geo: makeTube([-0.11, 0.73, -0.44], [-0.12, 0.87, -0.43], 0.007, 6),
+        geo: makeTube([-0.11, 0.746, -0.44], [-0.12, 0.886, -0.43], 0.007, 6),
       },
       {
-        geo: makeTube([0.11, 0.73, -0.44], [0.12, 0.87, -0.43], 0.007, 6),
+        geo: makeTube([0.11, 0.746, -0.44], [0.12, 0.886, -0.43], 0.007, 6),
       },
       {
-        geo: makeTube([-0.11, 0.73, -0.60], [-0.12, 0.87, -0.61], 0.007, 6),
+        geo: makeTube([-0.11, 0.746, -0.60], [-0.12, 0.886, -0.61], 0.007, 6),
       },
       {
-        geo: makeTube([0.11, 0.73, -0.60], [0.12, 0.87, -0.61], 0.007, 6),
+        geo: makeTube([0.11, 0.746, -0.60], [0.12, 0.886, -0.61], 0.007, 6),
       },
     ];
     const silverGeo = mergePartGeometries(silverParts);
@@ -2606,30 +2631,30 @@ export class PlayerController {
     silverMesh.receiveShadow = true;
     this.bikeGroup.add(silverMesh);
 
-    // Dark ergonomic saddle (y = 0.72, z = +0.16), handlebar grips, pedals & headlight housing
+    // Dark ergonomic saddle (y = 0.746, z = +0.16), handlebar grips, pedals & headlight housing
     const darkPartsGeo = mergePartGeometries([
       {
         geo: new THREE.BoxGeometry(0.13, 0.045, 0.22),
-        pos: [0, 0.73, 0.16],
+        pos: [0, 0.746, 0.16],
         rot: [0.05, 0, 0],
       },
       {
-        geo: makeTube([-0.17, 0.942, -0.375], [-0.23, 0.94, -0.32], 0.017, 8),
+        geo: makeTube([-0.17, 0.958, -0.375], [-0.23, 0.956, -0.32], 0.017, 8),
       },
       {
-        geo: makeTube([0.17, 0.942, -0.375], [0.23, 0.94, -0.32], 0.017, 8),
-      },
-      {
-        geo: new THREE.BoxGeometry(0.065, 0.022, 0.085),
-        pos: [-0.095, 0.24, -0.02],
+        geo: makeTube([0.17, 0.958, -0.375], [0.23, 0.956, -0.32], 0.017, 8),
       },
       {
         geo: new THREE.BoxGeometry(0.065, 0.022, 0.085),
-        pos: [0.095, 0.34, 0.14],
+        pos: [-0.095, 0.256, -0.02],
+      },
+      {
+        geo: new THREE.BoxGeometry(0.065, 0.022, 0.085),
+        pos: [0.095, 0.356, 0.14],
       },
       {
         geo: new THREE.CylinderGeometry(0.026, 0.022, 0.048, 10),
-        pos: [0, 0.70, -0.58],
+        pos: [0, 0.716, -0.58],
         rot: [Math.PI * 0.5, 0, 0],
       },
     ]);
@@ -2645,7 +2670,7 @@ export class PlayerController {
     );
     this.disposables.push(lensGeo);
     const lensMesh = new THREE.Mesh(lensGeo, bikeHeadlightMat);
-    lensMesh.position.set(0, 0.70, -0.602);
+    lensMesh.position.set(0, 0.716, -0.602);
     lensMesh.scale.set(1, 1, 0.45);
     this.bikeGroup.add(lensMesh);
 
@@ -2726,11 +2751,13 @@ export class PlayerController {
       this.landingSquashTimer = Math.max(0, this.landingSquashTimer - dt);
     }
 
-    // Landing squash-and-stretch (0.15s)
+    // Landing squash-and-stretch (0.15s) anchored cleanly to the ground plane
+    let squashScaleY = 1.0;
     if (this.landingSquashTimer > 0) {
       const p = 1 - this.landingSquashTimer / LANDING_SQUASH_DURATION;
-      const squash = Math.sin(p * Math.PI) * 0.13;
-      this.pelvisGroup.scale.set(1 + squash * 0.55, 1 - squash, 1 + squash * 0.55);
+      const squash = Math.sin(p * Math.PI) * 0.12;
+      squashScaleY = 1 - squash;
+      this.pelvisGroup.scale.set(1 + squash * 0.55, squashScaleY, 1 + squash * 0.55);
     } else {
       this.pelvisGroup.scale.set(1, 1, 1);
     }
@@ -2786,7 +2813,7 @@ export class PlayerController {
       const rp = this.bikePedalPhase + Math.PI;
       const pedalBob = this.speed > 0.25 ? Math.sin(lp * 2) * 0.012 : 0;
 
-      this.pelvisGroup.position.set(0, 0.84 + pedalBob, 0.12);
+      this.pelvisGroup.position.set(0, 0.856 + pedalBob, 0.12);
       this.torsoGroup.rotation.x = -0.26 - sprintBlend * 0.08;
       this.torsoGroup.rotation.z = clamp(yawRate * 0.02, -0.06, 0.06);
       this.skirtPivot.rotation.x = expApproach(this.skirtPivot.rotation.x, 0.34, 12, dt);
@@ -2881,11 +2908,12 @@ export class PlayerController {
       this.headGroup.rotation.y = 0;
       this.headGroup.rotation.x = 0.04 + sprintBlend * 0.08;
     } else {
-      // Idle gentle breathing & subtle glance
+      // Idle gentle breathing & subtle glance (strictly non-negative lift so soles never dip below y = +0.004m)
       this.rootGroup.rotation.z = 0;
       const breathe = Math.sin(this.idleAnimTime * 2.1);
+      const breatheLift = (0.5 + 0.5 * breathe) * 0.013;
       const glance = Math.sin(this.idleAnimTime * 0.65) * 0.07;
-      this.pelvisGroup.position.set(0, 0.80 + breathe * 0.011, 0);
+      this.pelvisGroup.position.set(0, (0.804 + breatheLift) * squashScaleY, 0);
       this.torsoGroup.rotation.x = breathe * 0.012;
       this.torsoGroup.rotation.z = 0;
       this.skirtPivot.rotation.x = expApproach(this.skirtPivot.rotation.x, 0.01 + breathe * 0.008, 10, dt);
@@ -2902,6 +2930,26 @@ export class PlayerController {
       this.rightElbowPivot.rotation.x = 0.14;
       this.headGroup.rotation.y = glance;
       this.headGroup.rotation.x = breathe * 0.02;
+    }
+
+    // Exact closed-form 2-leg Toe/Heel Forward-Kinematics Ground Contact Clamp:
+    // Guarantees neither sneaker toe (-0.123m) nor heel (+0.065m) ever penetrates below y = +0.004m!
+    if (!this.isSeated && !this.isRidingBike && this.grounded) {
+      const minShoeDeltaForLeg = (hipX: number, kneeX: number): number => {
+        const shinX = hipX + kneeX;
+        const base = -0.35 * Math.cos(hipX) - 0.45 * Math.cos(shinX);
+        const toeY = base + 0.123 * Math.sin(shinX);
+        const heelY = base - 0.065 * Math.sin(shinX);
+        return Math.min(toeY, heelY) * squashScaleY;
+      };
+      const minShoeDelta = Math.min(
+        minShoeDeltaForLeg(this.leftLegPivot.rotation.x, this.leftKneePivot.rotation.x),
+        minShoeDeltaForLeg(this.rightLegPivot.rotation.x, this.rightKneePivot.rotation.x)
+      );
+      const minAllowedPelvisY = 0.004 - minShoeDelta;
+      if (this.pelvisGroup.position.y < minAllowedPelvisY) {
+        this.pelvisGroup.position.y = minAllowedPelvisY;
+      }
     }
 
     this.updateSecondarySpringPhysics(dt, sprintBlend, yawRate);
@@ -2927,5 +2975,64 @@ export class PlayerController {
     } else {
       this.torsoGroup.rotation.y = 0;
     }
+  }
+
+  /**
+   * Solves 2-wheel bicycle slope pitch & concave/convex terrain contact (and 2-foot stride slope lift on foot)
+   * so neither bicycle tires across the 1.06m wheelbase nor player sneakers clip into bridge/garage ramps or steps.
+   */
+  private updateTerrainContactAlignment(dt: number): void {
+    if (this.isSeated || !this.grounded) {
+      this.bikeTerrainPitch = dt > 0 ? expApproach(this.bikeTerrainPitch, 0, 16, dt) : 0;
+      this.visualGroundOffset = dt > 0 ? expApproach(this.visualGroundOffset, 0, 18, dt) : 0;
+      return;
+    }
+
+    const fwdX = -Math.sin(this.yaw);
+    const fwdZ = -Math.cos(this.yaw);
+
+    if (this.isRidingBike) {
+      const fx = this.pos.x + fwdX * 0.54;
+      const fz = this.pos.z + fwdZ * 0.54;
+      const rx = this.pos.x - fwdX * 0.52;
+      const rz = this.pos.z - fwdZ * 0.52;
+
+      const rawFrontY = this.physics.sampleGroundY(fx, fz, this.pos.y + 0.18, STEP_UP_HEIGHT + 0.24);
+      const rawRearY = this.physics.sampleGroundY(rx, rz, this.pos.y + 0.18, STEP_UP_HEIGHT + 0.24);
+
+      const frontY = Math.abs(rawFrontY - this.pos.y) <= 0.58 ? rawFrontY : this.pos.y;
+      const rearY = Math.abs(rawRearY - this.pos.y) <= 0.58 ? rawRearY : this.pos.y;
+
+      const targetPitch = clamp(Math.atan2(frontY - rearY, 1.06), -0.38, 0.38);
+      this.bikeTerrainPitch = dt > 0 ? expApproach(this.bikeTerrainPitch, targetPitch, 20, dt) : targetPitch;
+
+      // Chord interpolation at z = 0 lifts both wheels cleanly across concave ramp toes while preserving crest clearance
+      const chordMidY = (0.52 * frontY + 0.54 * rearY) / 1.06;
+      const bankLift = 0.034 * Math.abs(Math.sin(this.rootGroup.rotation.z));
+      const targetOffset = Math.max(0, chordMidY - this.pos.y) + bankLift;
+      this.visualGroundOffset = dt > 0 ? expApproach(this.visualGroundOffset, targetOffset, 24, dt) : targetOffset;
+      return;
+    }
+
+    this.bikeTerrainPitch = dt > 0 ? expApproach(this.bikeTerrainPitch, 0, 18, dt) : 0;
+
+    // On foot: sample stride-ahead & stride-behind foot ground heights so swinging shoes never clip into uphill ramps
+    const stride = this.speed > 0.2 ? 0.22 : 0.10;
+    const rawAheadY = this.physics.sampleGroundY(
+      this.pos.x + fwdX * stride,
+      this.pos.z + fwdZ * stride,
+      this.pos.y + 0.08,
+      STEP_UP_HEIGHT
+    );
+    const rawBehindY = this.physics.sampleGroundY(
+      this.pos.x - fwdX * stride,
+      this.pos.z - fwdZ * stride,
+      this.pos.y + 0.08,
+      STEP_UP_HEIGHT
+    );
+    const aheadLift = rawAheadY - this.pos.y <= 0.22 ? Math.max(0, rawAheadY - this.pos.y) : 0;
+    const behindLift = rawBehindY - this.pos.y <= 0.22 ? Math.max(0, rawBehindY - this.pos.y) : 0;
+    const footSlopeLift = Math.max(aheadLift, behindLift) * 0.85;
+    this.visualGroundOffset = dt > 0 ? expApproach(this.visualGroundOffset, footSlopeLift, 22, dt) : footSlopeLift;
   }
 }

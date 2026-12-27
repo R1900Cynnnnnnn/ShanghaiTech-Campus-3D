@@ -892,20 +892,57 @@ export class RoadGarageBuilder {
     }
     const groundMesh = new THREE.Mesh(groundGeo, this.groundMaterial);
     groundMesh.name = 'CampusGroundDatum';
-    groundMesh.position.set(0, -0.02, 0);
+    groundMesh.position.set(0, -0.028, 0);
     groundMesh.receiveShadow = true;
     this.group.add(groundMesh);
 
-    // 2. Roads, Pedestrian Paths & 3D Granite Roadside Curbs (路缘石)
+    // 2. Roads, Pedestrian Paths & Flush Chamfered Granite Roadside Curbs (clipped cleanly at intersections!)
     const asphaltGeos: THREE.BufferGeometry[] = [];
     const crosswalkGeos: THREE.BufferGeometry[] = [];
     const pedGeos: THREE.BufferGeometry[] = [];
     const bridgeDeckGeos: THREE.BufferGeometry[] = [];
     const bridgeRailGeos: THREE.BufferGeometry[] = [];
 
+    const isPointInOtherRoadOrCrossing = (px: number, pz: number, selfRoadId: string): boolean => {
+      for (const other of roads) {
+        if (other.id === selfRoadId || other.kind === 'bridge') continue;
+        const margin = other.width * 0.5 + 0.32;
+        for (let k = 0; k < other.points.length - 1; k++) {
+          const [ox0, oz0] = other.points[k];
+          const [ox1, oz1] = other.points[k + 1];
+          if (distToSegXZ(px, pz, ox0, oz0, ox1, oz1) <= margin) return true;
+        }
+      }
+      for (const br of CAMPUS_BRIDGES) {
+        const bYaw = degToRad(br.rotationYDeg);
+        const cosB = Math.cos(bYaw);
+        const sinB = Math.sin(bYaw);
+        const dxB = px - br.center.x;
+        const dzB = pz - br.center.z;
+        const lxB = dxB * cosB - dzB * sinB;
+        const lzB = dxB * sinB + dzB * cosB;
+        if (Math.abs(lxB) <= br.length * 0.5 + 1.4 && Math.abs(lzB) <= br.width * 0.5 + 0.6) {
+          return true;
+        }
+      }
+      for (const r of ramps) {
+        if (distToSegXZ(px, pz, r.startTop.x, r.startTop.z, r.endBottom.x, r.endBottom.z) <= r.width * 0.5 + 1.2) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     for (const road of roads) {
       if (road.kind === 'bridge') continue;
-      const ribbon = this.buildRoadRibbon(road.points, road.width, road.elevationY);
+      // Keep surface ribbons cleanly above -0.028m ground datum (zero z-fighting) while flush with y = 0.000m physics ground!
+      const surfaceY =
+        road.elevationY <= 0.02
+          ? road.kind === 'pedestrian'
+            ? -0.001
+            : -0.006
+          : road.elevationY;
+      const ribbon = this.buildRoadRibbon(road.points, road.width, surfaceY);
       if (road.kind === 'pedestrian') {
         pedGeos.push(ribbon);
       } else if (road.hasCrosswalk) {
@@ -914,33 +951,60 @@ export class RoadGarageBuilder {
         asphaltGeos.push(ribbon);
       }
 
-      // 3D Raised Granite Curbs bordering campus vehicular loops & pedestrian boulevards (0 extra draw calls!)
+      // Low flush granite roadside edging along campus loops & walkways, split cleanly across all road/bridge intersections
       if (road.kind === 'campus_loop' || road.kind === 'pedestrian') {
         const curbHalfOff = road.width * 0.5 + 0.11;
-        const curbH = road.kind === 'campus_loop' ? 0.11 : 0.075;
+        const curbH = road.kind === 'campus_loop' ? 0.028 : 0.020;
+        const curbCenterY = surfaceY + curbH * 0.30;
         for (let s = 0; s < road.points.length - 1; s++) {
           const [ax, az] = road.points[s];
           const [bx, bz] = road.points[s + 1];
           const dx = bx - ax;
           const dz = bz - az;
           const segLen = Math.hypot(dx, dz);
-          if (segLen < 1.2) continue;
+          if (segLen < 1.6) continue;
           const yaw = Math.atan2(-dz, dx);
+          const ux = dx / segLen;
+          const uz = dz / segLen;
           const nx = -dz / segLen;
           const nz = dx / segLen;
-          const mx = (ax + bx) * 0.5;
-          const mz = (az + bz) * 0.5;
           const quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+          const step = 1.5;
+
           for (const side of [-1, 1]) {
-            const curb = toCleanNonIndexed(new THREE.BoxGeometry(segLen + 0.16, curbH, 0.24));
-            curb.applyMatrix4(
-              new THREE.Matrix4().compose(
-                new THREE.Vector3(mx + nx * side * curbHalfOff, road.elevationY + curbH * 0.42, mz + nz * side * curbHalfOff),
-                quat,
-                new THREE.Vector3(1, 1, 1)
-              )
-            );
-            bridgeDeckGeos.push(curb);
+            let runStart: number | null = null;
+            const emitCurbRun = (t0: number, t1: number) => {
+              const subLen = t1 - t0;
+              if (subLen < 1.1) return;
+              const tm = (t0 + t1) * 0.5;
+              const mx = ax + ux * tm + nx * side * curbHalfOff;
+              const mz = az + uz * tm + nz * side * curbHalfOff;
+              const curb = toCleanNonIndexed(new THREE.BoxGeometry(subLen, curbH, 0.22));
+              curb.applyMatrix4(
+                new THREE.Matrix4().compose(
+                  new THREE.Vector3(mx, curbCenterY, mz),
+                  quat,
+                  new THREE.Vector3(1, 1, 1)
+                )
+              );
+              bridgeDeckGeos.push(curb);
+            };
+
+            for (let d = 0; d <= segLen; d += step) {
+              const cd = Math.min(segLen, d);
+              const px = ax + ux * cd + nx * side * curbHalfOff;
+              const pz = az + uz * cd + nz * side * curbHalfOff;
+              const blocked = isPointInOtherRoadOrCrossing(px, pz, road.id);
+              if (!blocked && runStart === null) {
+                runStart = cd;
+              } else if (blocked && runStart !== null) {
+                emitCurbRun(runStart, Math.max(runStart, cd - step * 0.5));
+                runStart = null;
+              }
+            }
+            if (runStart !== null) {
+              emitCurbRun(runStart, segLen);
+            }
           }
         }
       }
@@ -1105,41 +1169,44 @@ export class RoadGarageBuilder {
     const quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawRad);
     const center = new THREE.Vector3(br.center.x, 0, br.center.z);
     const crownLen = br.length * 0.6;
-    const rampLen = br.length * 0.2;
+    const rampLen = br.length * 0.2 + 0.8;
+    const totalHalfLen = crownLen * 0.5 + rampLen;
     const zone = inferCampusZone(br.center.x, br.center.z);
 
-    // Visual crown slab (y = 0.5)
-    const crownBox = toCleanNonIndexed(new THREE.BoxGeometry(crownLen + 0.4, 0.26, br.width));
-    crownBox.applyMatrix4(
-      new THREE.Matrix4().compose(
-        new THREE.Vector3(0, br.elevationY - 0.13, 0).applyQuaternion(quat).add(center),
-        quat,
-        new THREE.Vector3(1, 1, 1)
-      )
-    );
-    deckGeos.push(crownBox);
+    // Exact piecewise-linear extruded bridge deck + approach ramps:
+    // Visual top surface matches PhysicsCollider (0.0 -> br.elevationY -> 0.0) to 0.000m across the entire span!
+    const deckShape = new THREE.Shape();
+    const slabT = 0.24;
+    deckShape.moveTo(-totalHalfLen, 0.0);
+    deckShape.lineTo(-crownLen * 0.5, br.elevationY);
+    deckShape.lineTo(crownLen * 0.5, br.elevationY);
+    deckShape.lineTo(totalHalfLen, 0.0);
+    deckShape.lineTo(totalHalfLen, -slabT);
+    deckShape.lineTo(crownLen * 0.5, br.elevationY - slabT);
+    deckShape.lineTo(-crownLen * 0.5, br.elevationY - slabT);
+    deckShape.lineTo(-totalHalfLen, -slabT);
+    deckShape.closePath();
 
-    // Visual approach ramp slabs
-    const rampAngle = Math.atan2(br.elevationY, rampLen);
-    for (const side of [-1, 1]) {
-      const rampHyp = Math.hypot(rampLen, br.elevationY);
-      const rBox = toCleanNonIndexed(new THREE.BoxGeometry(rampHyp + 0.2, 0.22, br.width));
-      const localQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -side * rampAngle);
-      const worldQuat = quat.clone().multiply(localQuat);
-      const localPos = new THREE.Vector3(side * (crownLen * 0.5 + rampLen * 0.5), br.elevationY * 0.5 - 0.11, 0);
-      rBox.applyMatrix4(
-        new THREE.Matrix4().compose(localPos.applyQuaternion(quat).add(center), worldQuat, new THREE.Vector3(1, 1, 1))
-      );
-      deckGeos.push(rBox);
-    }
+    const deckExtrude = toCleanNonIndexed(
+      new THREE.ExtrudeGeometry(deckShape, {
+        depth: br.width,
+        bevelEnabled: false,
+      })
+    );
+    deckExtrude.translate(0, 0, -br.width * 0.5);
+    deckExtrude.applyMatrix4(
+      new THREE.Matrix4().compose(center, quat, new THREE.Vector3(1, 1, 1))
+    );
+    deckGeos.push(deckExtrude);
 
     // Architectural stone parapet rails + posts along both edges (following crown + sloped approach ramps)
+    const rampAngle = Math.atan2(br.elevationY, rampLen);
     const rampHyp = Math.hypot(rampLen, br.elevationY);
     for (const zSide of [-1, 1]) {
       const zOff = zSide * (br.width * 0.5 - 0.14);
 
       // Horizontal crown rail & curb
-      const crownTopRail = toCleanNonIndexed(new THREE.BoxGeometry(crownLen + 0.16, 0.18, 0.24));
+      const crownTopRail = toCleanNonIndexed(new THREE.BoxGeometry(crownLen + 0.12, 0.18, 0.24));
       crownTopRail.applyMatrix4(
         new THREE.Matrix4().compose(
           new THREE.Vector3(0, br.elevationY + 0.78, zOff).applyQuaternion(quat).add(center),
@@ -1149,7 +1216,7 @@ export class RoadGarageBuilder {
       );
       railGeos.push(crownTopRail);
 
-      const crownCurbRail = toCleanNonIndexed(new THREE.BoxGeometry(crownLen + 0.16, 0.24, 0.26));
+      const crownCurbRail = toCleanNonIndexed(new THREE.BoxGeometry(crownLen + 0.12, 0.24, 0.26));
       crownCurbRail.applyMatrix4(
         new THREE.Matrix4().compose(
           new THREE.Vector3(0, br.elevationY + 0.12, zOff).applyQuaternion(quat).add(center),
@@ -1159,13 +1226,13 @@ export class RoadGarageBuilder {
       );
       railGeos.push(crownCurbRail);
 
-      // Pitched approach ramp rails & curbs matching ramp slope
+      // Pitched approach ramp rails & curbs matching exact rampLen
       for (const side of [-1, 1]) {
         const localQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -side * rampAngle);
         const worldQuat = quat.clone().multiply(localQuat);
         const rampCenterX = side * (crownLen * 0.5 + rampLen * 0.5);
 
-        const rampTopRail = toCleanNonIndexed(new THREE.BoxGeometry(rampHyp + 0.16, 0.18, 0.24));
+        const rampTopRail = toCleanNonIndexed(new THREE.BoxGeometry(rampHyp + 0.08, 0.18, 0.24));
         rampTopRail.applyMatrix4(
           new THREE.Matrix4().compose(
             new THREE.Vector3(rampCenterX, br.elevationY * 0.5 + 0.78, zOff).applyQuaternion(quat).add(center),
@@ -1175,7 +1242,7 @@ export class RoadGarageBuilder {
         );
         railGeos.push(rampTopRail);
 
-        const rampCurbRail = toCleanNonIndexed(new THREE.BoxGeometry(rampHyp + 0.16, 0.24, 0.26));
+        const rampCurbRail = toCleanNonIndexed(new THREE.BoxGeometry(rampHyp + 0.08, 0.24, 0.26));
         rampCurbRail.applyMatrix4(
           new THREE.Matrix4().compose(
             new THREE.Vector3(rampCenterX, br.elevationY * 0.5 + 0.12, zOff).applyQuaternion(quat).add(center),
@@ -1186,10 +1253,10 @@ export class RoadGarageBuilder {
         railGeos.push(rampCurbRail);
       }
 
-      const postCount = Math.max(3, Math.floor(br.length / 4.5));
+      const postCount = Math.max(3, Math.floor((totalHalfLen * 2) / 4.5));
       for (let p = 0; p <= postCount; p++) {
-        const px = -br.length * 0.48 + (br.length * 0.96 * p) / postCount;
-        const postY = br.elevationY * (1 - Math.max(0, Math.abs(px) - crownLen * 0.5) / Math.max(0.5, rampLen));
+        const px = -totalHalfLen * 0.96 + (totalHalfLen * 1.92 * p) / postCount;
+        const postY = br.elevationY * Math.max(0, 1 - Math.max(0, Math.abs(px) - crownLen * 0.5) / Math.max(0.5, rampLen));
         const post = toCleanNonIndexed(new THREE.BoxGeometry(0.24, 0.72, 0.24));
         const pPos = new THREE.Vector3(px, postY + 0.44, zOff);
         post.applyMatrix4(new THREE.Matrix4().compose(pPos.applyQuaternion(quat).add(center), quat, new THREE.Vector3(1, 1, 1)));
@@ -1197,12 +1264,12 @@ export class RoadGarageBuilder {
       }
     }
 
-    // Physics Colliders: Crown deck + 2 generous approach ramps + raised side parapet rails
+    // Physics Colliders: 1:1 exact match with extruded crown deck + approach ramps!
     this.registry.registerCollider({
       id: `bridge_${br.id}_deck`,
       zone,
-      center: { x: br.center.x, y: br.elevationY - 0.1, z: br.center.z },
-      halfExtents: { x: crownLen * 0.5 + 0.25, y: 0.1, z: br.width * 0.5 + 0.35 },
+      center: { x: br.center.x, y: br.elevationY - 0.12, z: br.center.z },
+      halfExtents: { x: crownLen * 0.5, y: 0.12, z: br.width * 0.5 + 0.35 },
       yawRad,
       layer: CollisionLayer.GROUND,
     });
@@ -1218,13 +1285,13 @@ export class RoadGarageBuilder {
         y: br.elevationY * 0.5,
         z: br.center.z + rampOffset * sinT,
       },
-      halfExtents: { x: rampLen * 0.5 + 1.15, y: br.elevationY * 0.5 + 0.05, z: br.width * 0.5 + 0.55 },
+      halfExtents: { x: rampLen * 0.5, y: br.elevationY * 0.5, z: br.width * 0.5 + 0.55 },
       yawRad,
       layer: CollisionLayer.GROUND,
       isRamp: true,
       rampSlopeAxis: 'x',
       rampSlopeDir: 1,
-      rampMinY: -0.02,
+      rampMinY: 0.0,
       rampMaxY: br.elevationY,
     });
     this.registry.registerCollider({
@@ -1235,13 +1302,13 @@ export class RoadGarageBuilder {
         y: br.elevationY * 0.5,
         z: br.center.z - rampOffset * sinT,
       },
-      halfExtents: { x: rampLen * 0.5 + 1.15, y: br.elevationY * 0.5 + 0.05, z: br.width * 0.5 + 0.55 },
+      halfExtents: { x: rampLen * 0.5, y: br.elevationY * 0.5, z: br.width * 0.5 + 0.55 },
       yawRad,
       layer: CollisionLayer.GROUND,
       isRamp: true,
       rampSlopeAxis: 'x',
       rampSlopeDir: -1,
-      rampMinY: -0.02,
+      rampMinY: 0.0,
       rampMaxY: br.elevationY,
     });
 
@@ -1297,13 +1364,13 @@ export class RoadGarageBuilder {
       const quat = new THREE.Quaternion().setFromAxisAngle(yAxis, cw.yawRad);
       const barCount = Math.max(6, Math.min(8, Math.floor((cw.roadWidth - 0.6) / 0.88)));
       const spanZ = (barCount - 1) * 0.86;
-      const baseY = cw.y ?? 0.017;
+      const baseY = cw.y !== undefined ? -0.001 : -0.002;
 
       for (let b = 0; b < barCount; b++) {
         const lz = -spanZ * 0.5 + (spanZ * b) / Math.max(1, barCount - 1);
         const wx = cw.x + lz * sinT;
         const wz = cw.z + lz * cosT;
-        const bar = toCleanNonIndexed(new THREE.BoxGeometry(2.8, 0.014, 0.45));
+        const bar = toCleanNonIndexed(new THREE.BoxGeometry(2.8, 0.006, 0.45));
         bar.applyMatrix4(
           new THREE.Matrix4().compose(new THREE.Vector3(wx, baseY, wz), quat, new THREE.Vector3(1, 1, 1))
         );
@@ -1315,7 +1382,7 @@ export class RoadGarageBuilder {
           const lx = side * 2.25;
           const sx = cw.x + lx * cosT;
           const sz = cw.z - lx * sinT;
-          const stopBar = toCleanNonIndexed(new THREE.BoxGeometry(0.28, 0.014, cw.roadWidth * 0.86));
+          const stopBar = toCleanNonIndexed(new THREE.BoxGeometry(0.28, 0.006, cw.roadWidth * 0.86));
           stopBar.applyMatrix4(
             new THREE.Matrix4().compose(new THREE.Vector3(sx, baseY, sz), quat, new THREE.Vector3(1, 1, 1))
           );
@@ -1359,10 +1426,10 @@ export class RoadGarageBuilder {
           for (const side of [-1, 1]) {
             const gx = mx + nx * side * gutterOff;
             const gz = mz + nz * side * gutterOff;
-            const gratePlate = toCleanNonIndexed(new THREE.BoxGeometry(0.74, 0.018, 0.38));
+            const gratePlate = toCleanNonIndexed(new THREE.BoxGeometry(0.74, 0.008, 0.38));
             gratePlate.applyMatrix4(
               new THREE.Matrix4().compose(
-                new THREE.Vector3(gx, road.elevationY + 0.008, gz),
+                new THREE.Vector3(gx, -0.002, gz),
                 quat,
                 new THREE.Vector3(1, 1, 1)
               )
@@ -1374,8 +1441,8 @@ export class RoadGarageBuilder {
           if ((s + g) % 2 === 0) {
             const mhx = mx + nx * (road.width * 0.20);
             const mhz = mz + nz * (road.width * 0.20);
-            const manhole = toCleanNonIndexed(new THREE.CylinderGeometry(0.36, 0.36, 0.018, 10));
-            manhole.translate(mhx, road.elevationY + 0.009, mhz);
+            const manhole = toCleanNonIndexed(new THREE.CylinderGeometry(0.36, 0.36, 0.008, 10));
+            manhole.translate(mhx, -0.002, mhz);
             ironGeos.push(manhole);
           }
         }
@@ -1403,7 +1470,7 @@ export class RoadGarageBuilder {
     const trackOuter = makeStadiumShape(39.0, 46.0);
     const trackGeo = toCleanNonIndexed(new THREE.ShapeGeometry(trackOuter, 24));
     trackGeo.rotateX(-Math.PI / 2);
-    trackGeo.translate(cx, 0.015, cz);
+    trackGeo.translate(cx, -0.006, cz);
     const trackMesh = new THREE.Mesh(trackGeo, this.trackMaterial);
     trackMesh.name = 'OlympicTrack400m';
     trackMesh.receiveShadow = true;
@@ -1413,7 +1480,7 @@ export class RoadGarageBuilder {
     const infieldShape = makeStadiumShape(39.0, 35.8);
     const infieldGeo = toCleanNonIndexed(new THREE.ShapeGeometry(infieldShape, 24));
     infieldGeo.rotateX(-Math.PI / 2);
-    infieldGeo.translate(cx, 0.025, cz);
+    infieldGeo.translate(cx, -0.003, cz);
     const pitchMesh = new THREE.Mesh(infieldGeo, this.pitchMaterial);
     pitchMesh.name = 'StadiumSoccerInfield';
     pitchMesh.receiveShadow = true;
@@ -1422,7 +1489,7 @@ export class RoadGarageBuilder {
     // Crisp white 8-lane running lines, soccer pitch touchlines, halfway line, center circle, penalty boxes & goals!
     const lineGeos: THREE.BufferGeometry[] = [];
     const addFlatStrip = (w: number, d: number, x: number, y: number, z: number) => {
-      const b = toCleanNonIndexed(new THREE.BoxGeometry(w, 0.012, d));
+      const b = toCleanNonIndexed(new THREE.BoxGeometry(w, 0.005, d));
       b.translate(x, y, z);
       lineGeos.push(b);
     };
@@ -1430,8 +1497,8 @@ export class RoadGarageBuilder {
     // 7 lane separator rings around 400m track
     for (let lane = 0; lane <= 7; lane++) {
       const lr = 36.2 + lane * 1.25;
-      addFlatStrip(0.08, 78.0, cx - lr, 0.026, cz);
-      addFlatStrip(0.08, 78.0, cx + lr, 0.026, cz);
+      addFlatStrip(0.08, 78.0, cx - lr, -0.001, cz);
+      addFlatStrip(0.08, 78.0, cx + lr, -0.001, cz);
       for (const endDir of [-1, 1]) {
         const arcSegs = 20;
         for (let a = 0; a < arcSegs; a++) {
@@ -1441,10 +1508,10 @@ export class RoadGarageBuilder {
           const segL = lr * (t1 - t0) + 0.05;
           const ax = cx + Math.cos(tm) * lr;
           const az = cz + endDir * (39.0 + Math.sin(tm) * lr);
-          const g = toCleanNonIndexed(new THREE.BoxGeometry(segL, 0.012, 0.08));
+          const g = toCleanNonIndexed(new THREE.BoxGeometry(segL, 0.005, 0.08));
           const rotY = endDir > 0 ? -(tm - Math.PI * 0.5) : (tm - Math.PI * 0.5);
           g.rotateY(rotY);
-          g.translate(ax, 0.026, az);
+          g.translate(ax, -0.001, az);
           lineGeos.push(g);
         }
       }
@@ -1453,24 +1520,24 @@ export class RoadGarageBuilder {
     // Soccer pitch markings (62m x 96m)
     const pw = 62.0;
     const pd = 96.0;
-    addFlatStrip(pw, 0.14, cx, 0.036, cz - pd * 0.5);
-    addFlatStrip(pw, 0.14, cx, 0.036, cz + pd * 0.5);
-    addFlatStrip(0.14, pd, cx - pw * 0.5, 0.036, cz);
-    addFlatStrip(0.14, pd, cx + pw * 0.5, 0.036, cz);
-    addFlatStrip(pw, 0.14, cx, 0.036, cz); // halfway line
+    addFlatStrip(pw, 0.14, cx, 0.001, cz - pd * 0.5);
+    addFlatStrip(pw, 0.14, cx, 0.001, cz + pd * 0.5);
+    addFlatStrip(0.14, pd, cx - pw * 0.5, 0.001, cz);
+    addFlatStrip(0.14, pd, cx + pw * 0.5, 0.001, cz);
+    addFlatStrip(pw, 0.14, cx, 0.001, cz); // halfway line
 
     // Center circle (r = 9.15m)
     const ccRing = toCleanNonIndexed(new THREE.RingGeometry(9.05, 9.22, 28));
     ccRing.rotateX(-Math.PI / 2);
-    ccRing.translate(cx, 0.038, cz);
+    ccRing.translate(cx, 0.002, cz);
     lineGeos.push(ccRing);
 
     // Penalty boxes & 3D white tubular soccer goals at North & South ends
     for (const dir of [-1, 1]) {
       const gz = cz + dir * (pd * 0.5);
-      addFlatStrip(36.0, 0.14, cx, 0.036, gz - dir * 15.5);
-      addFlatStrip(0.14, 15.5, cx - 18.0, 0.036, gz - dir * 7.75);
-      addFlatStrip(0.14, 15.5, cx + 18.0, 0.036, gz - dir * 7.75);
+      addFlatStrip(36.0, 0.14, cx, 0.001, gz - dir * 15.5);
+      addFlatStrip(0.14, 15.5, cx - 18.0, 0.001, gz - dir * 7.75);
+      addFlatStrip(0.14, 15.5, cx + 18.0, 0.001, gz - dir * 7.75);
 
       // 3D Goalposts (7.32m wide x 2.44m high)
       for (const gxOff of [-3.66, 3.66]) {
@@ -1619,11 +1686,11 @@ export class RoadGarageBuilder {
       });
     }
 
-    // 4. Outdoor Basketball & Tennis Courts Complex (COURTS_SPEC: 500, -115)
+    // 4. Outdoor Basketball & Tennis Courts Complex (COURTS_SPEC: 500, -115) — flush with y = 0.000m physics ground
     const courtCx = COURTS_SPEC.center.x;
     const courtCz = COURTS_SPEC.center.z;
-    const courtBase = toCleanNonIndexed(new THREE.BoxGeometry(COURTS_SPEC.width, 0.03, COURTS_SPEC.depth));
-    courtBase.translate(courtCx, 0.012, courtCz);
+    const courtBase = toCleanNonIndexed(new THREE.BoxGeometry(COURTS_SPEC.width, 0.016, COURTS_SPEC.depth));
+    courtBase.translate(courtCx, -0.010, courtCz);
     const courtMesh = new THREE.Mesh(courtBase, this.courtMaterial);
     courtMesh.name = 'OutdoorSportsCourts';
     courtMesh.receiveShadow = true;
@@ -1636,15 +1703,15 @@ export class RoadGarageBuilder {
         const bz = courtCz + rowOff;
         const bW = 15.0;
         const bD = 26.0;
-        addFlatStrip(bW, 0.10, bx, 0.032, bz - bD * 0.5);
-        addFlatStrip(bW, 0.10, bx, 0.032, bz + bD * 0.5);
-        addFlatStrip(0.10, bD, bx - bW * 0.5, 0.032, bz);
-        addFlatStrip(0.10, bD, bx + bW * 0.5, 0.032, bz);
-        addFlatStrip(bW, 0.10, bx, 0.032, bz);
+        addFlatStrip(bW, 0.10, bx, 0.001, bz - bD * 0.5);
+        addFlatStrip(bW, 0.10, bx, 0.001, bz + bD * 0.5);
+        addFlatStrip(0.10, bD, bx - bW * 0.5, 0.001, bz);
+        addFlatStrip(0.10, bD, bx + bW * 0.5, 0.001, bz);
+        addFlatStrip(bW, 0.10, bx, 0.001, bz);
 
         for (const endDir of [-1, 1]) {
-          const keyPad = toCleanNonIndexed(new THREE.BoxGeometry(4.8, 0.012, 5.6));
-          keyPad.translate(bx, 0.028, bz + endDir * (bD * 0.5 - 2.8));
+          const keyPad = toCleanNonIndexed(new THREE.BoxGeometry(4.8, 0.005, 5.6));
+          keyPad.translate(bx, -0.001, bz + endDir * (bD * 0.5 - 2.8));
           keyGeos.push(keyPad);
 
           // 3D Basketball stanchion pole, gooseneck arm, glass backboard & rim
@@ -1684,13 +1751,13 @@ export class RoadGarageBuilder {
       const tz = courtCz + 34.0;
       const tW = 11.0;
       const tD = 23.8;
-      addFlatStrip(tW, 0.10, tx, 0.032, tz - tD * 0.5);
-      addFlatStrip(tW, 0.10, tx, 0.032, tz + tD * 0.5);
-      addFlatStrip(0.10, tD, tx - tW * 0.5, 0.032, tz);
-      addFlatStrip(0.10, tD, tx + tW * 0.5, 0.032, tz);
-      addFlatStrip(tW * 0.75, 0.08, tx, 0.032, tz - 6.4);
-      addFlatStrip(tW * 0.75, 0.08, tx, 0.032, tz + 6.4);
-      addFlatStrip(0.08, 12.8, tx, 0.032, tz);
+      addFlatStrip(tW, 0.10, tx, 0.001, tz - tD * 0.5);
+      addFlatStrip(tW, 0.10, tx, 0.001, tz + tD * 0.5);
+      addFlatStrip(0.10, tD, tx - tW * 0.5, 0.001, tz);
+      addFlatStrip(0.10, tD, tx + tW * 0.5, 0.001, tz);
+      addFlatStrip(tW * 0.75, 0.08, tx, 0.001, tz - 6.4);
+      addFlatStrip(tW * 0.75, 0.08, tx, 0.001, tz + 6.4);
+      addFlatStrip(0.08, 12.8, tx, 0.001, tz);
 
       // Tennis net & side posts
       for (const pxOff of [-tW * 0.5 - 0.45, tW * 0.5 + 0.45]) {
@@ -1725,13 +1792,13 @@ export class RoadGarageBuilder {
     // 6 Dedicated 11m Court Floodlight Poles & Courtside Player Shelters!
     const halfCW = COURTS_SPEC.width * 0.5;
     const halfCD = COURTS_SPEC.depth * 0.5;
-    // Granite court complex curb
+    // Granite court complex curb (flush at walk-in center gates)
     for (const s of [-1, 1]) {
-      const cNS = toCleanNonIndexed(new THREE.BoxGeometry(COURTS_SPEC.width + 0.6, 0.14, 0.32));
-      cNS.translate(courtCx, 0.06, courtCz + s * (halfCD + 0.16));
+      const cNS = toCleanNonIndexed(new THREE.BoxGeometry(COURTS_SPEC.width + 0.6, 0.028, 0.32));
+      cNS.translate(courtCx, -0.002, courtCz + s * (halfCD + 0.16));
       standGeos.push(cNS);
-      const cEW = toCleanNonIndexed(new THREE.BoxGeometry(0.32, 0.14, COURTS_SPEC.depth + 0.6));
-      cEW.translate(courtCx + s * (halfCW + 0.16), 0.06, courtCz);
+      const cEW = toCleanNonIndexed(new THREE.BoxGeometry(0.32, 0.028, COURTS_SPEC.depth + 0.6));
+      cEW.translate(courtCx + s * (halfCW + 0.16), -0.002, courtCz);
       standGeos.push(cEW);
     }
     // 3.8m Sports Fence Segments along East/West/North/South edges (leaving wide 12m walk-in openings at centers!)
@@ -1890,12 +1957,13 @@ export class RoadGarageBuilder {
       const slopeAngle = Math.atan2(-spec.bottomY, rampLen);
       const rampHyp = Math.hypot(rampLen, -spec.bottomY);
 
+      const slopeCos = Math.cos(slopeAngle);
       const startMidFrac = (rampLen * 0.5) / len;
       const sx = spec.startTop.x + dx * startMidFrac;
       const sz = spec.startTop.z + dz * startMidFrac;
       const rDownQ = quat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -slopeAngle));
       const rDownGeo = toCleanNonIndexed(new THREE.BoxGeometry(rampHyp, 0.24, spec.width));
-      rDownGeo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(sx, spec.bottomY * 0.5 - 0.12, sz), rDownQ, new THREE.Vector3(1, 1, 1)));
+      rDownGeo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(sx, spec.bottomY * 0.5 - 0.12 / slopeCos, sz), rDownQ, new THREE.Vector3(1, 1, 1)));
       floorGeos.push(rDownGeo);
 
       this.registry.registerCollider({
@@ -1930,7 +1998,7 @@ export class RoadGarageBuilder {
       const ez = spec.startTop.z + dz * endMidFrac;
       const rUpQ = quat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), slopeAngle));
       const rUpGeo = toCleanNonIndexed(new THREE.BoxGeometry(rampHyp, 0.24, spec.width));
-      rUpGeo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(ex, spec.bottomY * 0.5 - 0.12, ez), rUpQ, new THREE.Vector3(1, 1, 1)));
+      rUpGeo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(ex, spec.bottomY * 0.5 - 0.12 / slopeCos, ez), rUpQ, new THREE.Vector3(1, 1, 1)));
       floorGeos.push(rUpGeo);
 
       this.registry.registerCollider({
@@ -1983,19 +2051,20 @@ export class RoadGarageBuilder {
 
     // Standard Underground Garage Ramp (0.0 -> -4.5m)
     const slopeAngle = Math.atan2(-spec.bottomY, len);
+    const slopeCos = Math.cos(slopeAngle);
     const rampHyp = Math.hypot(len, -spec.bottomY);
     const rampQuat = quat.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -slopeAngle));
 
     const rampFloor = toCleanNonIndexed(new THREE.BoxGeometry(rampHyp, 0.24, spec.width));
-    rampFloor.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(cx, spec.bottomY * 0.5 - 0.12, cz), rampQuat, new THREE.Vector3(1, 1, 1)));
+    rampFloor.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(cx, spec.bottomY * 0.5 - 0.12 / slopeCos, cz), rampQuat, new THREE.Vector3(1, 1, 1)));
     floorGeos.push(rampFloor);
 
-    // Directional floor chevron arrows along the ramp
+    // Directional floor chevron arrows flush along the ramp surface
     for (const frac of [0.22, 0.5, 0.78]) {
       const ax = spec.startTop.x + dx * frac;
       const az = spec.startTop.z + dz * frac;
-      const ay = spec.bottomY * frac + 0.03;
-      const arrow = toCleanNonIndexed(new THREE.BoxGeometry(1.4, 0.04, 0.45));
+      const ay = spec.bottomY * frac + 0.004 / slopeCos;
+      const arrow = toCleanNonIndexed(new THREE.BoxGeometry(1.4, 0.008, 0.45));
       arrow.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(ax, ay, az), rampQuat, new THREE.Vector3(1, 1, 1)));
       arrowGeos.push(arrow);
     }

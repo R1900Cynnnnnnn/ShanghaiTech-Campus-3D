@@ -1511,11 +1511,11 @@ export class NPCCharacterMesh {
           )
         : null;
 
-    // ── Articulated Lofted Legs (merged calf+sneaker+sole per knee pivot) ─────
+    // ── Articulated Lofted Legs (merged calf+sneaker+sole per knee pivot, exact +0.004m sole clearance) ─────
     this.leftLegPivot = new THREE.Group();
-    this.leftLegPivot.position.set(-0.076, 0.82, 0);
+    this.leftLegPivot.position.set(-0.076, 0.784, 0);
     this.rightLegPivot = new THREE.Group();
-    this.rightLegPivot.position.set(0.076, 0.82, 0);
+    this.rightLegPivot.position.set(0.076, 0.784, 0);
     this.bodyGroup.add(this.leftLegPivot, this.rightLegPivot);
 
     this.leftKneePivot = new THREE.Group();
@@ -1879,12 +1879,28 @@ export class NPCCharacterMesh {
 
       this.torsoGroup.rotation.x *= damp;
       this.torsoGroup.rotation.y *= damp;
-      this.bodyGroup.position.y = Math.sin(this.animPhase) * 0.011;
+      this.bodyGroup.position.y = (0.5 + 0.5 * Math.sin(this.animPhase)) * 0.011;
       this.headGroup.rotation.x = Math.sin(this.animPhase * 0.7) * 0.025;
       this.headGroup.rotation.y = Math.sin(this.animPhase * 0.35) * 0.06;
 
       targetHairX = 0.05 + Math.sin(this.animPhase) * 0.035;
       targetHairZ = Math.sin(this.animPhase * 0.5) * 0.025;
+    }
+
+    // Closed-form 2-leg Toe/Heel FK floor clamp (NPC faces +Z: toe at +0.130m, heel at -0.058m)
+    const minNpcShoeY = (hipX: number, kneeX: number): number => {
+      const shinX = hipX + kneeX;
+      const base = 0.784 - 0.365 * Math.cos(hipX) - 0.415 * Math.cos(shinX);
+      const toeY = base - 0.130 * Math.sin(shinX);
+      const heelY = base + 0.058 * Math.sin(shinX);
+      return Math.min(toeY, heelY);
+    };
+    const lowestShoe = Math.min(
+      minNpcShoeY(this.leftLegPivot.rotation.x, this.leftKneePivot.rotation.x),
+      minNpcShoeY(this.rightLegPivot.rotation.x, this.rightKneePivot.rotation.x)
+    );
+    if (this.bodyGroup.position.y + lowestShoe < 0.004) {
+      this.bodyGroup.position.y = 0.004 - lowestShoe;
     }
 
     // Damped spring integration for flowing ponytail / long hair sway

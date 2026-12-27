@@ -494,12 +494,12 @@ export class WaterwayBuilder {
           const sm = (s0 + s1) * 0.5;
           const cx = ax + ux * sm + nx * side * (halfW + 0.35);
           const cz = az + uz * sm + nz * side * (halfW + 0.35);
-          const box = toNonIndexedClean(new THREE.BoxGeometry(segLen + 0.35, 1.81, 0.85));
-          box.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(cx, -0.845, cz), quat, new THREE.Vector3(1, 1, 1)));
+          const box = toNonIndexedClean(new THREE.BoxGeometry(segLen + 0.35, 1.76, 0.85));
+          box.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(cx, -0.895, cz), quat, new THREE.Vector3(1, 1, 1)));
           curbGeos.push(box);
 
-          const cap = toNonIndexedClean(new THREE.BoxGeometry(segLen + 0.45, 0.1, 1.05));
-          cap.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(cx, 0.03, cz), quat, new THREE.Vector3(1, 1, 1)));
+          const cap = toNonIndexedClean(new THREE.BoxGeometry(segLen + 0.45, 0.06, 1.05));
+          cap.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(cx, -0.026, cz), quat, new THREE.Vector3(1, 1, 1)));
           copingGeos.push(cap);
         };
 
@@ -592,12 +592,12 @@ export class WaterwayBuilder {
       const yawRad = Math.atan2(-dz, dx);
       const quat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yawRad);
 
-      const box = toNonIndexedClean(new THREE.BoxGeometry(len + 0.5, 1.81, 0.8));
-      box.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(mx, -0.845, mz), quat, new THREE.Vector3(1, 1, 1)));
+      const box = toNonIndexedClean(new THREE.BoxGeometry(len + 0.5, 1.76, 0.8));
+      box.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(mx, -0.895, mz), quat, new THREE.Vector3(1, 1, 1)));
       curbGeos.push(box);
 
-      const cap = toNonIndexedClean(new THREE.BoxGeometry(len + 0.6, 0.1, 1.0));
-      cap.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(mx, 0.03, mz), quat, new THREE.Vector3(1, 1, 1)));
+      const cap = toNonIndexedClean(new THREE.BoxGeometry(len + 0.6, 0.06, 1.0));
+      cap.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(mx, -0.026, mz), quat, new THREE.Vector3(1, 1, 1)));
       copingGeos.push(cap);
 
       // Exact shoreline-following WATER_BANK edge collider inset 0.85m into the water

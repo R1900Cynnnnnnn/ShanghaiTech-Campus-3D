@@ -1423,8 +1423,8 @@ export class FoliageSystem {
     const allTrees = [...willowPlacements, ...sakuraPlacements, ...camphorPlacements];
     if (allTrees.length > 0) {
       const graniteSet = getProceduralPbrTextures('plazaGranite');
-      const pitCurbGeom = new THREE.CylinderGeometry(0.76, 0.82, 0.10, 8);
-      pitCurbGeom.translate(0, 0.045, 0);
+      const pitCurbGeom = new THREE.CylinderGeometry(0.76, 0.82, 0.036, 8);
+      pitCurbGeom.translate(0, 0.002, 0);
       const pitCurbMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color('#CEC6B8'),
         map: graniteSet.map,
@@ -1435,8 +1435,8 @@ export class FoliageSystem {
       this.uniforms.registerCsmMaterial?.(pitCurbMat);
       this.createTreeInstancedMesh(pitCurbGeom, pitCurbMat, allTrees, false, true, false);
 
-      const mulchGeom = new THREE.CylinderGeometry(0.64, 0.64, 0.115, 8);
-      mulchGeom.translate(0, 0.048, 0);
+      const mulchGeom = new THREE.CylinderGeometry(0.64, 0.64, 0.038, 8);
+      mulchGeom.translate(0, 0.004, 0);
       const mulchMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color('#2A211B'),
         roughness: 0.95,

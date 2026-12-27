@@ -1558,10 +1558,21 @@ export class BuildingBuilder {
     const bodyH = h - plinthH - 0.8;
     const floorH = bodyH / floors;
 
-    // 1. Stepped circular limestone podium base
-    const stepOuter = toCleanNonIndexed(new THREE.CylinderGeometry(radius + 1.05, radius + 1.35, 0.42, 32));
-    stepOuter.translate(cx, 0.21, cz);
+    // 1. Stepped circular limestone podium base (walkable outer step at y = 0.28m + solid inner plinth)
+    const stepOuterR = radius + 1.25;
+    const stepOuter = toCleanNonIndexed(new THREE.CylinderGeometry(radius + 1.05, radius + 1.35, 0.28, 32));
+    stepOuter.translate(cx, 0.14, cz);
     this.pushGeo(zone, 'stone', stepOuter);
+    for (let k = 0; k < 4; k++) {
+      this.registry.registerCollider({
+        id: `col_SEM_ROTUNDA_step_ground_${k}`,
+        zone,
+        center: { x: cx, y: 0.14, z: cz },
+        halfExtents: { x: stepOuterR * 1.01, y: 0.14, z: stepOuterR * 0.42 },
+        yawRad: degToRad(k * 45),
+        layer: CollisionLayer.GROUND,
+      });
+    }
 
     const stepInner = toCleanNonIndexed(new THREE.CylinderGeometry(radius + 0.38, radius + 0.55, plinthH, 32));
     stepInner.translate(cx, plinthH * 0.5, cz);
@@ -1655,13 +1666,24 @@ export class BuildingBuilder {
     const zone = spec.zone;
     const totalH = spec.size[2]; // 87.3m
 
-    // 1. Waterfront Peninsula Granite Amphitheater Steps + Sculptural Curved Metallic Crescent Base Wall (Photo [00][19]!)
-    const step1 = toCleanNonIndexed(new THREE.CylinderGeometry(17.5, 19.2, 0.46, 24));
-    step1.translate(cx, 0.23, cz);
+    // 1. Waterfront Peninsula Granite Amphitheater Steps (walkable y = 0.34m outer terrace + sealed inner crescent base!)
+    const step1 = toCleanNonIndexed(new THREE.CylinderGeometry(17.5, 19.2, 0.34, 24));
+    step1.translate(cx, 0.17, cz);
     this.pushGeo(zone, 'plazaGranite', step1);
+    const towerStep1R = 18.8;
+    for (let k = 0; k < 4; k++) {
+      this.registry.registerCollider({
+        id: `col_OBS_TOWER_step1_ground_${k}`,
+        zone,
+        center: { x: cx, y: 0.17, z: cz },
+        halfExtents: { x: towerStep1R * 1.01, y: 0.17, z: towerStep1R * 0.42 },
+        yawRad: yaw + degToRad(k * 45),
+        layer: CollisionLayer.GROUND,
+      });
+    }
 
-    const step2 = toCleanNonIndexed(new THREE.CylinderGeometry(13.8, 15.4, 0.86, 20));
-    step2.translate(cx, 0.86, cz);
+    const step2 = toCleanNonIndexed(new THREE.CylinderGeometry(13.8, 15.4, 0.95, 20));
+    step2.translate(cx, 0.815, cz);
     this.pushGeo(zone, 'stone', step2);
 
     // Sculptural sweeping silver-metallic crescent wing-wall embracing the tower base (Photo [00] foreground!)
@@ -1889,8 +1911,16 @@ export class BuildingBuilder {
     //  (C) Low 2-Story Panoramic Waterfront Glass Reading Pavilion crowned by THREE ICONIC TILTED CONICAL SKYLIGHT SCOOPS!
     const southWingPlinth = libraryLocalToWorld(18.0, 0.48, 25.0);
     this.pushGeo(zone, 'stone', createTransformedBox(34.2, 0.96, 38.2, southWingPlinth.x, southWingPlinth.y, southWingPlinth.z, yaw));
-    const southWingStep = libraryLocalToWorld(0.2, 0.22, 25.0);
-    this.pushGeo(zone, 'plazaGranite', createTransformedBox(2.8, 0.44, 28.0, southWingStep.x, southWingStep.y, southWingStep.z, yaw));
+    const southWingStep = libraryLocalToWorld(0.2, 0.16, 25.0);
+    this.pushGeo(zone, 'plazaGranite', createTransformedBox(2.8, 0.32, 28.0, southWingStep.x, southWingStep.y, southWingStep.z, yaw));
+    this.registry.registerCollider({
+      id: 'col_LIBRARY_south_wing_step_ground',
+      zone,
+      center: { x: southWingStep.x, y: 0.16, z: southWingStep.z },
+      halfExtents: { x: 1.4, y: 0.16, z: 14.0 },
+      yawRad: yaw,
+      layer: CollisionLayer.GROUND,
+    });
 
     // (C) Low 2-Story Waterfront Panoramic Glass Reading Wing (local X = 17.5, Z = 29.8, y = 0.96..9.1m)
     const readingGlass = libraryLocalToWorld(17.5, 4.9, 29.2);
@@ -2008,8 +2038,8 @@ export class BuildingBuilder {
 
   private buildGreatLawnAndFountain(): void {
     const zone: CampusZoneId = 'library_central';
-    // Great Lawn manicured grass pad + raised chamfered granite curb ring
-    this.pushGeo(zone, 'lawn', createExtrudedPolygonGeo(GREAT_LAWN_POLYGON, 0.05, 0.04, -0.01));
+    // Great Lawn manicured grass pad flush with y = 0.000m physics ground (above -0.028m datum -> zero z-fighting, zero foot burial!)
+    this.pushGeo(zone, 'lawn', createFlatPolygonGeo(GREAT_LAWN_POLYGON, -0.008));
     for (let i = 0; i < GREAT_LAWN_POLYGON.length; i++) {
       const [ax, az] = GREAT_LAWN_POLYGON[i];
       const [bx, bz] = GREAT_LAWN_POLYGON[(i + 1) % GREAT_LAWN_POLYGON.length];
@@ -2021,23 +2051,53 @@ export class BuildingBuilder {
       this.pushGeo(
         zone,
         'plazaGranite',
-        createTransformedBox(len + 0.12, 0.14, 0.34, (ax + bx) * 0.5, 0.05, (az + bz) * 0.5, curbYaw)
+        createTransformedBox(len + 0.12, 0.022, 0.32, (ax + bx) * 0.5, -0.013, (az + bz) * 0.5, curbYaw)
       );
     }
 
-    // Fountain Plaza circular granite terrace (y = 0.02m)
+    // Fountain Plaza circular granite terrace (top y = +0.075m) + full-disc 4-OBB GROUND colliders
+    const plazaOuterR = FOUNTAIN_PLAZA_RADIUS + 0.25;
     const plazaGeo = toCleanNonIndexed(
-      new THREE.CylinderGeometry(FOUNTAIN_PLAZA_RADIUS, FOUNTAIN_PLAZA_RADIUS + 0.45, 0.1, 32)
+      new THREE.CylinderGeometry(FOUNTAIN_PLAZA_RADIUS, FOUNTAIN_PLAZA_RADIUS + 0.45, 0.09, 32)
     );
     plazaGeo.translate(FOUNTAIN_PLAZA_CENTER.x, 0.03, FOUNTAIN_PLAZA_CENTER.z);
     this.pushGeo(zone, 'plazaGranite', plazaGeo);
+    for (let k = 0; k < 4; k++) {
+      this.registry.registerCollider({
+        id: `col_fountain_plaza_outer_ground_${k}`,
+        zone,
+        center: { x: FOUNTAIN_PLAZA_CENTER.x, y: 0.0375, z: FOUNTAIN_PLAZA_CENTER.z },
+        halfExtents: {
+          x: plazaOuterR * 1.01,
+          y: 0.0375,
+          z: plazaOuterR * 0.42,
+        },
+        yawRad: degToRad(k * 45),
+        layer: CollisionLayer.GROUND,
+      });
+    }
 
-    // Outer stepped granite ring
+    // Outer stepped granite ring (top y = +0.135m) + full-disc 4-OBB GROUND colliders
+    const innerRingR = FOUNTAIN_PLAZA_RADIUS * 0.74;
     const stepRing = toCleanNonIndexed(
-      new THREE.CylinderGeometry(FOUNTAIN_PLAZA_RADIUS * 0.72, FOUNTAIN_PLAZA_RADIUS * 0.75, 0.14, 28)
+      new THREE.CylinderGeometry(FOUNTAIN_PLAZA_RADIUS * 0.72, FOUNTAIN_PLAZA_RADIUS * 0.75, 0.13, 28)
     );
     stepRing.translate(FOUNTAIN_PLAZA_CENTER.x, 0.07, FOUNTAIN_PLAZA_CENTER.z);
     this.pushGeo(zone, 'stone', stepRing);
+    for (let k = 0; k < 4; k++) {
+      this.registry.registerCollider({
+        id: `col_fountain_plaza_inner_ground_${k}`,
+        zone,
+        center: { x: FOUNTAIN_PLAZA_CENTER.x, y: 0.0675, z: FOUNTAIN_PLAZA_CENTER.z },
+        halfExtents: {
+          x: innerRingR * 1.01,
+          y: 0.0675,
+          z: innerRingR * 0.42,
+        },
+        yawRad: degToRad(k * 45),
+        layer: CollisionLayer.GROUND,
+      });
+    }
 
     // Tiered Fountain basin at center (radius 3.4m)
     const basinOuter = toCleanNonIndexed(new THREE.CylinderGeometry(3.4, 3.6, 0.55, 24));
@@ -2073,15 +2133,13 @@ export class BuildingBuilder {
   }
 
   private buildCuratedQuadsAndFurniture(): void {
-    // 1. Landscaped campus quads & plaza aprons with raised chamfered granite curbs on BOTH plazas & manicured lawns!
+    // 1. Landscaped campus quads & plaza aprons flush with y = 0.000m physics ground (above -0.028m datum -> zero z-fighting, zero foot clipping!)
     for (const quad of CAMPUS_TURF_QUADS) {
       const matKey: MaterialKey = quad.kind === 'lawn' ? 'lawn' : 'plazaGranite';
       this.pushGeo(
         quad.zone,
         matKey,
-        quad.kind === 'plaza_granite'
-          ? createExtrudedPolygonGeo(quad.polygon, 0.035, 0, quad.elevationY)
-          : createFlatPolygonGeo(quad.polygon, 0.004)
+        createFlatPolygonGeo(quad.polygon, quad.kind === 'plaza_granite' ? -0.003 : -0.009)
       );
       for (let i = 0; i < quad.polygon.length; i++) {
         const [ax, az] = quad.polygon[i];
@@ -2094,13 +2152,12 @@ export class BuildingBuilder {
         this.pushGeo(
           quad.zone,
           'plazaGranite',
-          createTransformedBox(len + 0.08, 0.095, 0.24, (ax + bx) * 0.5, Math.max(0, quad.elevationY) + 0.04, (az + bz) * 0.5, curbYaw)
+          createTransformedBox(len + 0.08, 0.020, 0.24, (ax + bx) * 0.5, -0.013, (az + bz) * 0.5, curbYaw)
         );
       }
     }
 
-    // 1b. Curated Academic Courtyard & Riverside Terrace Architectural Landscape
-    // (Stepping-stone courtyard paths, manicured boxwood hedges, stone planter benches, outdoor café parasol tables & warm bollard lamps)
+    // 1b. Curated Academic Courtyard & Riverside Terrace Architectural Landscape (flush stepping paths at y = 0.000m)
     const courtyardPaths: Array<{ zone: CampusZoneId; x: number; z: number; w: number; d: number; yawDeg: number }> = [
       // SEM North Rotunda Courtyard (vis_02 hero view: x=26..74, z=30..56!) & South Quad
       { zone: 'teaching_east', x: 50.0, z: 44.0, w: 46.0, d: 3.0, yawDeg: -2.0 },
@@ -2118,8 +2175,8 @@ export class BuildingBuilder {
     ];
     for (const cp of courtyardPaths) {
       const yaw = degToRad(cp.yawDeg);
-      this.pushGeo(cp.zone, 'plazaGranite', createTransformedBox(cp.w, 0.045, cp.d, cp.x, 0.022, cp.z, yaw));
-      this.pushGeo(cp.zone, 'stone', createTransformedBox(cp.w + 0.24, 0.03, cp.d + 0.28, cp.x, 0.012, cp.z, yaw));
+      this.pushGeo(cp.zone, 'plazaGranite', createTransformedBox(cp.w, 0.014, cp.d, cp.x, -0.006, cp.z, yaw));
+      this.pushGeo(cp.zone, 'stone', createTransformedBox(cp.w + 0.24, 0.012, cp.d + 0.28, cp.x, -0.009, cp.z, yaw));
     }
 
     // Manicured evergreen boxwood hedge rows framing courtyards & avenues (0 extra draw calls)
@@ -2911,8 +2968,8 @@ export class BuildingBuilder {
       const h = spec.size[2];
       const baseR =
         spec.id === 'OBS_TOWER'
-          ? 14.6
-          : Math.min(spec.size[0], spec.size[1]) * 0.5 + 0.9;
+          ? 15.1
+          : Math.min(spec.size[0], spec.size[1]) * 0.5 + 0.55;
       const hx = baseR * 0.92;
       const hz = baseR * 0.54;
       for (let k = 0; k < 3; k++) {
@@ -3231,12 +3288,22 @@ export class BuildingBuilder {
     const latX = Math.cos(bestNormalYaw);
     const latZ = -Math.sin(bestNormalYaw);
 
-    // Granite threshold step + twin bronze portal jambs + cantilevered bronze canopy hood + warm downlight strip
+    // Granite threshold step (y = 0..0.09m, registered as walkable GROUND!) + twin bronze portal jambs + cantilevered bronze canopy hood
+    const stepX = bestWallX + bestOutNx * 0.72;
+    const stepZ = bestWallZ + bestOutNz * 0.72;
     this.pushGeo(
       zone,
       'plazaGranite',
-      createTransformedBox(3.8, 0.10, 1.35, bestWallX + bestOutNx * 0.72, 0.05, bestWallZ + bestOutNz * 0.72, bestNormalYaw)
+      createTransformedBox(3.8, 0.09, 1.35, stepX, 0.045, stepZ, bestNormalYaw)
     );
+    this.registry.registerCollider({
+      id: `col_portal_step_ground_${spec.id}`,
+      zone,
+      center: { x: stepX, y: 0.045, z: stepZ },
+      halfExtents: { x: 1.9, y: 0.045, z: 0.68 },
+      yawRad: bestNormalYaw,
+      layer: CollisionLayer.GROUND,
+    });
     for (const side of [-1, 1]) {
       this.pushGeo(
         zone,

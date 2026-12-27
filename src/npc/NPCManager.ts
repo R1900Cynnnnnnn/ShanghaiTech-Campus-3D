@@ -535,7 +535,8 @@ export class NPCManager {
       } else {
         npc.mesh.root.visible = true;
         npc.mesh.setOutlineVisible(distSq <= LOD_NEAR_DIST_SQ);
-        npc.mesh.root.position.set(npc.x, npc.y, npc.z);
+        const visualY = this.sampleSurfaceY(npc.x, npc.z, npc.y);
+        npc.mesh.root.position.set(npc.x, visualY, npc.z);
         npc.mesh.root.rotation.y = npc.yaw;
         npc.mesh.updateAnimation(animDt, npc.speed, npc.speed > 0.15 ? 'walk' : 'idle');
       }
@@ -545,6 +546,49 @@ export class NPCManager {
       npc.interactable.position.z = npc.z;
       npc.interactable.zone = inferZoneFromPos(npc.x, npc.z, npc.inLibrary);
     }
+  }
+
+  private sampleSurfaceY(px: number, pz: number, baseY: number): number {
+    let bestY = baseY;
+    const maxStep = 0.62;
+    for (let i = 0; i < this.collidersSnapshot.length; i++) {
+      const obb = this.collidersSnapshot[i];
+      if (obb.enabled === false) continue;
+      if (!obb.isRamp && (obb.layer & CollisionLayer.GROUND) === 0) continue;
+
+      const cosY = Math.cos(obb.yawRad);
+      const sinY = Math.sin(obb.yawRad);
+      const dx = px - obb.center.x;
+      const dz = pz - obb.center.z;
+      const lx = dx * cosY - dz * sinY;
+      const lz = dx * sinY + dz * cosY;
+
+      const hw = obb.halfExtents.x;
+      const hd = obb.halfExtents.z;
+      if (Math.abs(lx) > hw + 1e-4 || Math.abs(lz) > hd + 1e-4) continue;
+
+      let surfaceY: number;
+      if (obb.isRamp) {
+        const axis = obb.rampSlopeAxis ?? 'z';
+        const localCoord = axis === 'x' ? lx : lz;
+        const halfExtent = axis === 'x' ? hw : hd;
+        const slopeDir = obb.rampSlopeDir ?? 1;
+        const minY = obb.rampMinY ?? obb.center.y - obb.halfExtents.y;
+        const maxY = obb.rampMaxY ?? obb.center.y + obb.halfExtents.y;
+        const t =
+          halfExtent > 1e-6
+            ? Math.max(0, Math.min(1, (localCoord * slopeDir + halfExtent) / (2 * halfExtent)))
+            : 0.5;
+        surfaceY = minY + t * (maxY - minY);
+      } else {
+        surfaceY = obb.center.y + obb.halfExtents.y;
+      }
+
+      if (surfaceY <= baseY + maxStep && surfaceY > bestY) {
+        bestY = surfaceY;
+      }
+    }
+    return bestY;
   }
 
   private handleClockJump(minutes: number): void {

@@ -829,4 +829,110 @@ describe('Gate 2 Challenger Regression Tests', () => {
     worldBuilder.dispose();
     physics.dispose();
   });
+
+  it('aligns visual terrain meshes with physics ground across paths, lawns, plazas, sports venues, 22 bridge ramps & bike slopes without foot/tire clipping', () => {
+    const { eventBus, registry, scene, uniforms, worldBuilder, physics } = buildFullWorldFixture();
+    scene.updateMatrixWorld(true);
+
+    const raycaster = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+
+    const sampleVisualTopY = (x: number, z: number, startY = 2.2): number => {
+      raycaster.set(new THREE.Vector3(x, startY, z), downDir);
+      const hits = raycaster.intersectObjects(scene.children, true);
+      for (const h of hits) {
+        if (!h.object.visible) continue;
+        if (h.object.name.includes('Grass') || h.object.name.includes('Petal')) continue;
+        return h.point.y;
+      }
+      return -0.028;
+    };
+
+    // 1. Flat & Stepped Campus Terrains: visual mesh top Y must never rise > 1.2cm above physics sampleGroundY
+    const terrainProbes: Array<{ label: string; x: number; z: number; hintY: number }> = [
+      { label: 'Spawn Granite Walkway', x: 135.0, z: 200.0, hintY: 0 },
+      { label: 'Great Lawn Center', x: 55.0, z: 205.0, hintY: 0 },
+      { label: 'Fountain Plaza Outer Terrace Rim', x: 169.5, z: 200.0, hintY: 0.1 },
+      { label: 'Fountain Plaza Inner Step Ring', x: 180.6 - 7.2, z: 200.0, hintY: 0.15 },
+      { label: 'Observation Tower Amphitheater Step', x: 256.8 - 17.2, z: 109.5, hintY: 0.35 },
+      { label: 'SEM Courtyard Path', x: 50.0, z: 44.0, hintY: 0 },
+      { label: '400m Olympic Running Track', x: 512.0 - 40.0, z: 34.0, hintY: 0 },
+      { label: 'Stadium Soccer Infield', x: 512.0, z: 34.0, hintY: 0 },
+      { label: 'Outdoor Basketball Court', x: 480.0, z: -119.0, hintY: 0 },
+    ];
+
+    for (const p of terrainProbes) {
+      const visY = sampleVisualTopY(p.x, p.z, 2.2);
+      const physY = physics.sampleGroundY(p.x, p.z, p.hintY, 0.42);
+      expect(
+        visY - physY,
+        `${p.label} visual mesh (y=${visY.toFixed(3)}) rises above physics ground (y=${physY.toFixed(3)}), causing foot/tire clipping!`
+      ).toBeLessThanOrEqual(0.015);
+    }
+
+    // 2. All 22 Bridge Ramps & Crowns: exact piecewise-linear match between extruded deck and GROUND ramp colliders
+    for (const br of CAMPUS_BRIDGES) {
+      const yaw = degToRad(br.rotationYDeg);
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const crownHalf = br.length * 0.3;
+      const rampLen = br.length * 0.2 + 0.8;
+      for (const lx of [-(crownHalf + rampLen * 0.5), 0, crownHalf + rampLen * 0.5]) {
+        const wx = br.center.x + lx * cosY;
+        const wz = br.center.z - lx * sinY;
+        const visY = sampleVisualTopY(wx, wz, 2.0);
+        const physY = physics.sampleGroundY(wx, wz, br.elevationY, 0.42);
+        expect(
+          Math.abs(visY - physY),
+          `Bridge ${br.id} at lx=${lx.toFixed(2)} visual=${visY.toFixed(3)} vs physics=${physY.toFixed(3)}`
+        ).toBeLessThanOrEqual(0.015);
+      }
+    }
+
+    // 3. Player FK Foot Clamp & Shared Bicycle 2-Wheel Slope Pitch Verification
+    const player = new PlayerController(scene, physics, registry, eventBus, uniforms, DEFAULT_SPAWN_POSITION, 0);
+    const playerMesh = scene.children[scene.children.length - 2] as THREE.Group;
+
+    // Simulate idle breathing + full stride gait frames and check world AABB min.y >= groundY
+    (player as unknown as { speed: number }).speed = 7.6;
+    for (let step = 0; step < 48; step++) {
+      (player as unknown as { updateAnimation: (dt: number) => void }).updateAnimation(1 / 60);
+      scene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(playerMesh);
+      expect(
+        box.min.y,
+        `Player sneaker clipped below ground at gait step ${step}: min.y=${box.min.y.toFixed(4)}`
+      ).toBeGreaterThanOrEqual(player.getPosition().y - 0.002);
+    }
+
+    // Mount shared bicycle and teleport onto BR_FOUNTAIN_W west uphill approach ramp (facing +X -> yaw = -Math.PI / 2)
+    eventBus.emit('player:toggle_bike');
+    const brFountain = CAMPUS_BRIDGES.find((b) => b.id === 'BR_FOUNTAIN_W')!;
+    const rampMidX = brFountain.center.x - (brFountain.length * 0.3 + (brFountain.length * 0.2 + 0.8) * 0.5);
+    const rampPhysY = physics.sampleGroundY(rampMidX, brFountain.center.z, 0.3, 0.42);
+    player.teleport(rampMidX, rampPhysY, brFountain.center.z, -Math.PI * 0.5);
+    for (let k = 0; k < 15; k++) {
+      player.update(1 / 60, -Math.PI * 0.5);
+    }
+    scene.updateMatrixWorld(true);
+    expect(playerMesh.rotation.x).toBeGreaterThan(0.05); // Bike visibly pitches uphill!
+
+    // Check front & rear wheel tire bottoms against exact ramp heights beneath each axle
+    const bikeObj = playerMesh.getObjectByName('SharedCampusBicycle')!;
+    const frontWheel = bikeObj.children[0];
+    const rearWheel = bikeObj.children[1];
+    const fwBox = new THREE.Box3().setFromObject(frontWheel);
+    const rwBox = new THREE.Box3().setFromObject(rearWheel);
+    const fwCenter = fwBox.getCenter(new THREE.Vector3());
+    const rwCenter = rwBox.getCenter(new THREE.Vector3());
+    const fwGround = physics.sampleGroundY(fwCenter.x, fwCenter.z, 0.4, 0.42);
+    const rwGround = physics.sampleGroundY(rwCenter.x, rwCenter.z, 0.4, 0.42);
+
+    expect(fwBox.min.y).toBeGreaterThanOrEqual(fwGround - 0.012);
+    expect(rwBox.min.y).toBeGreaterThanOrEqual(rwGround - 0.012);
+
+    player.dispose();
+    worldBuilder.dispose();
+    physics.dispose();
+  });
 });
